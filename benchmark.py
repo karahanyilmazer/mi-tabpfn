@@ -222,3 +222,77 @@ for grp_name in ["WithinSession", "CrossSession"]:
 
 results.to_csv("benchmark_results.csv", index=False)
 print("\nResults saved to benchmark_results.csv")
+
+# %%
+# == Plotting ==========================================================================
+PIPELINE_ORDER = [
+    "CSP+LDA",
+    "CSP+TabPFN",
+    "FBCSP+LDA",
+    "FBCSP+TabPFN",
+    "BandPower+TabPFN",
+]
+COLORS = {
+    "CSP+LDA": "#4C72B0",
+    "CSP+TabPFN": "#DD8452",
+    "FBCSP+LDA": "#55A868",
+    "FBCSP+TabPFN": "#C44E52",
+    "BandPower+TabPFN": "#8172B3",
+}
+
+for grp_name in ["WithinSession", "CrossSession"]:
+    subset = results[results["evaluation"] == grp_name]
+    per_subject = (
+        subset.groupby(["subject", "pipeline"])["score"].mean().unstack("pipeline")
+    )
+    # Reorder columns to match PIPELINE_ORDER (only those present)
+    cols = [c for c in PIPELINE_ORDER if c in per_subject.columns]
+    per_subject = per_subject[cols]
+
+    # --- Grouped bar chart: per-subject scores ---
+    fig, ax = plt.subplots(figsize=(12, 5))
+    n_subjects = len(per_subject)
+    n_pipes = len(cols)
+    bar_width = 0.8 / n_pipes
+    x = np.arange(n_subjects)
+
+    for i, pipe in enumerate(cols):
+        offset = (i - n_pipes / 2 + 0.5) * bar_width
+        ax.bar(
+            x + offset,
+            per_subject[pipe],
+            width=bar_width,
+            label=pipe,
+            color=COLORS.get(pipe, None),
+        )
+
+    ax.set_xticks(x)
+    ax.set_xticklabels([f"S{int(s)}" for s in per_subject.index])
+    ax.set_xlabel("Subject")
+    ax.set_ylabel("ROC-AUC")
+    ax.set_title(f"{grp_name} — Per-Subject ROC-AUC")
+    ax.set_ylim(0.3, 1.05)
+    ax.axhline(0.5, color="gray", linestyle="--", linewidth=0.8, label="Chance")
+    ax.legend(fontsize=8, loc="lower right")
+    fig.tight_layout()
+    fig.savefig(f"results_{grp_name.lower()}_subjects.png", dpi=150)
+    plt.show()
+
+    # --- Box plot: overall distribution per pipeline ---
+    fig, ax = plt.subplots(figsize=(8, 5))
+    data_to_plot = [per_subject[c].dropna().values for c in cols]
+    bp = ax.boxplot(data_to_plot, labels=cols, patch_artist=True)
+    for patch, pipe in zip(bp["boxes"], cols):
+        patch.set_facecolor(COLORS.get(pipe, "#AAAAAA"))
+        patch.set_alpha(0.7)
+
+    ax.set_ylabel("ROC-AUC")
+    ax.set_title(f"{grp_name} — Pipeline Comparison")
+    ax.set_ylim(0.3, 1.05)
+    ax.axhline(0.5, color="gray", linestyle="--", linewidth=0.8)
+    plt.xticks(rotation=25, ha="right")
+    fig.tight_layout()
+    fig.savefig(f"results_{grp_name.lower()}_boxplot.png", dpi=150)
+    plt.show()
+
+# %%
