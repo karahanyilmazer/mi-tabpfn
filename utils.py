@@ -274,6 +274,56 @@ def plot_results(results, pipeline_order, colors=None, prefix="results"):
         plt.show()
 
 
+# == CSP pattern visualization =========================================================
+def plot_csp_patterns(dataset, paradigm, n_components, subject=1, prefix="csp"):
+    """Fit CSP and plot spatial filter patterns as topomaps.
+
+    Parameters
+    ----------
+    dataset : moabb dataset
+        MOABB dataset instance.
+    paradigm : moabb paradigm
+        Paradigm used to extract epochs.
+    n_components : int
+        Number of CSP components.
+    subject : int
+        Subject number to analyze.
+    prefix : str
+        Filename prefix for saved PNGs (inside RESULTS_DIR).
+    """
+    from mne.decoding import CSP, get_spatial_filter_from_estimator
+
+    # Get epochs (with info for topomaps)
+    epochs, y, meta = paradigm.get_data(
+        dataset=dataset, subjects=[subject], return_epochs=True
+    )
+    info = epochs.info
+    X = epochs.get_data()
+
+    # Use first session only
+    first_session = meta["session"].iloc[0]
+    mask = meta["session"] == first_session
+    X_sess, y_sess = X[mask], y[mask]
+
+    # Fit CSP
+    csp = CSP(n_components=n_components)
+    csp.fit(X_sess, y_sess)
+
+    # Extract spatial filter and plot patterns
+    spf = get_spatial_filter_from_estimator(csp, info=info)
+    fig = spf.plot_patterns(
+        components=np.arange(n_components),
+        show=False,
+    )
+    fig.suptitle(f"CSP Patterns — Subject {subject}", fontsize=14, y=1.02)
+    fig.savefig(
+        RESULTS_DIR / f"{prefix}_patterns_s{subject}.png", dpi=150, bbox_inches="tight"
+    )
+    plt.show()
+
+    return csp, spf
+
+
 # == SHAP explainability ===============================================================
 def _pipeline_cache_path(prefix, pipe_name, subject):
     """Return a deterministic cache path for a fitted pipeline."""

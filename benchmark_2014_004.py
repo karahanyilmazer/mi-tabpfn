@@ -42,6 +42,7 @@ from utils import (
     AutoGluonClassifier,
     BandPowerTransformer,
     ensure_dirs,
+    plot_csp_patterns,
     plot_results,
     print_summary,
     run_benchmark,
@@ -211,6 +212,10 @@ PIPELINE_ORDER = [
     "BandPower+AutoGluon",
 ]
 plot_results(results, PIPELINE_ORDER, prefix="benchmark_004")
+
+# %%
+# == CSP spatial patterns ==============================================================
+plot_csp_patterns(dataset, paradigm_lr, N_CSP_COMPONENTS, subject=1, prefix="csp_004")
 
 # %%
 # == SHAP explainability ===============================================================
