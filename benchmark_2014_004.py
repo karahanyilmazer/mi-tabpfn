@@ -33,6 +33,7 @@ from moabb.evaluations import CrossSessionEvaluation, WithinSessionEvaluation
 from moabb.paradigms import FilterBankLeftRightImagery, LeftRightImagery
 from moabb.pipelines.utils import FilterBank
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis as LDA
+from sklearn.feature_selection import SelectKBest, mutual_info_classif
 from sklearn.pipeline import make_pipeline
 from tabpfn import TabPFNClassifier
 
@@ -85,13 +86,20 @@ pipelines_standard = {
     ),
 }
 
+# FBCSP: select top features via mutual information to discard noisy bands.
+# The original FBCSP (Ang et al., 2008) includes this step; without it,
+# uninformative high-frequency bands dilute the discriminative CSP features.
+FBCSP_K = 2 * N_CSP_COMPONENTS  # keep top-k from 6 bands × N_CSP_COMPONENTS
+
 pipelines_filterbank = {
     "FBCSP+LDA": make_pipeline(
         FilterBank(estimator=CSP(n_components=N_CSP_COMPONENTS)),
+        SelectKBest(mutual_info_classif, k=FBCSP_K),
         LDA(),
     ),
     "FBCSP+TabPFN": make_pipeline(
         FilterBank(estimator=CSP(n_components=N_CSP_COMPONENTS)),
+        SelectKBest(mutual_info_classif, k=FBCSP_K),
         TabPFNClassifier(),
     ),
 }
@@ -107,6 +115,7 @@ if USE_AUTOGLUON:
     )
     pipelines_filterbank["FBCSP+AutoGluon"] = make_pipeline(
         FilterBank(estimator=CSP(n_components=N_CSP_COMPONENTS)),
+        SelectKBest(mutual_info_classif, k=FBCSP_K),
         AutoGluonClassifier(),
     )
 
