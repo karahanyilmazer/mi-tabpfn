@@ -8,7 +8,7 @@ Task:    Binary classification — left hand vs right hand motor imagery
 
 Pipeline matrix (feature extraction x classifier):
 
-  Features / Classifier    LDA    TabPFN    AutoGluon
+  Features / Classifier    LDA    TabPFN    AutoGluon (optional)
   CSP     (8 features)      y       y          n
   FBCSP  (48 features)      y       y          n
   BandPower (66 features)   y       y          n
@@ -19,14 +19,10 @@ features to outperform LDA. With 22 channels:
 - BandPower produces 22 channels x 3 bands = 66 features (vs 9)
 - FBCSP produces 6 bands x 8 CSP components = 48 features (vs 12)
 
-AutoGluon is excluded to keep runtime manageable.
+AutoGluon is off by default. Set USE_AUTOGLUON = True to enable.
 """
 
 # %%
-import warnings
-
-warnings.filterwarnings("ignore")
-
 import pandas as pd
 from mne.decoding import CSP
 from moabb import set_log_level
@@ -38,16 +34,26 @@ from sklearn.discriminant_analysis import LinearDiscriminantAnalysis as LDA
 from sklearn.pipeline import make_pipeline
 from tabpfn import TabPFNClassifier
 
-from utils import (BandPowerTransformer, plot_results, print_summary,
-                   run_benchmark, shap_analysis)
+from utils import (
+    RESULTS_DIR,
+    AutoGluonClassifier,
+    BandPowerTransformer,
+    ensure_dirs,
+    plot_results,
+    print_summary,
+    run_benchmark,
+    shap_analysis,
+)
 
 # %%
 # == Configuration =====================================================================
 set_log_level("info")
+ensure_dirs()
 RANDOM_STATE = 42
 N_JOBS = 1
 OVERWRITE = False
 N_CSP_COMPONENTS = 8
+USE_AUTOGLUON = False  # Set to True to include AutoGluon pipelines (~2h extra)
 
 # %%
 # == Dataset & paradigms ===============================================================
@@ -88,12 +94,28 @@ pipelines_filterbank = {
     ),
 }
 
+if USE_AUTOGLUON:
+    pipelines_standard["CSP+AutoGluon"] = make_pipeline(
+        CSP(n_components=N_CSP_COMPONENTS),
+        AutoGluonClassifier(),
+    )
+    pipelines_standard["BandPower+AutoGluon"] = make_pipeline(
+        BandPowerTransformer(sfreq=250.0),
+        AutoGluonClassifier(),
+    )
+    pipelines_filterbank["FBCSP+AutoGluon"] = make_pipeline(
+        FilterBank(estimator=CSP(n_components=N_CSP_COMPONENTS)),
+        AutoGluonClassifier(),
+    )
+
 # %%
 # == Run evaluations ===================================================================
+n_std = len(pipelines_standard)
+n_fb = len(pipelines_filterbank)
 all_results = []
 
 print("=" * 60)
-print("Running WithinSession — standard paradigm (4 pipelines)")
+print(f"Running WithinSession — standard paradigm ({n_std} pipelines)")
 print("=" * 60)
 all_results.append(
     run_benchmark(
@@ -109,7 +131,7 @@ all_results.append(
 )
 
 print("=" * 60)
-print("Running WithinSession — filterbank paradigm (2 pipelines)")
+print(f"Running WithinSession — filterbank paradigm ({n_fb} pipelines)")
 print("=" * 60)
 all_results.append(
     run_benchmark(
@@ -125,7 +147,7 @@ all_results.append(
 )
 
 print("=" * 60)
-print("Running CrossSession — standard paradigm (4 pipelines)")
+print(f"Running CrossSession — standard paradigm ({n_std} pipelines)")
 print("=" * 60)
 all_results.append(
     run_benchmark(
@@ -141,7 +163,7 @@ all_results.append(
 )
 
 print("=" * 60)
-print("Running CrossSession — filterbank paradigm (2 pipelines)")
+print(f"Running CrossSession — filterbank paradigm ({n_fb} pipelines)")
 print("=" * 60)
 all_results.append(
     run_benchmark(
@@ -161,20 +183,23 @@ results = pd.concat(all_results, ignore_index=True)
 # %%
 # == Summary & save ====================================================================
 print_summary(results)
-results.to_csv("benchmark_001_results.csv", index=False)
-print("\nResults saved to benchmark_001_results.csv")
+results.to_csv(RESULTS_DIR / "benchmark_001_results.csv", index=False)
+print(f"\nResults saved to {RESULTS_DIR / 'benchmark_001_results.csv'}")
 
 # %%
 # == Plotting ==========================================================================
 PIPELINE_ORDER = [
     "CSP+LDA",
     "CSP+TabPFN",
+    "CSP+AutoGluon",
     "FBCSP+LDA",
     "FBCSP+TabPFN",
+    "FBCSP+AutoGluon",
     "BandPower+LDA",
     "BandPower+TabPFN",
+    "BandPower+AutoGluon",
 ]
-plot_results(results, PIPELINE_ORDER, prefix="results_001")
+plot_results(results, PIPELINE_ORDER, prefix="benchmark_001")
 
 # %%
 # == SHAP explainability ===============================================================

@@ -8,10 +8,10 @@ Task:    Binary classification — left hand vs right hand motor imagery
 
 Pipeline matrix (feature extraction x classifier):
 
-  Features / Classifier    LDA    TabPFN    AutoGluon
-  CSP     (2 features)      y       y          y
-  FBCSP  (12 features)      y       y          y
-  BandPower (9 features)    y       y          y
+  Features / Classifier    LDA    TabPFN    AutoGluon (optional)
+  CSP     (2 features)      y       y          n
+  FBCSP  (12 features)      y       y          n
+  BandPower (9 features)    y       y          n
 
 Design choices:
 - CSP n_components=2: only 3 EEG channels, so 2 is the practical max.
@@ -20,14 +20,11 @@ Design choices:
 - BandPower extracts spectral power in mu/low-beta/high-beta per channel via
   Welch's method, yielding 3 channels x 3 bands = 9 tabular features.
 - AutoGluon wraps TabularPredictor (medium_quality, 10s time limit per fit).
+  Set USE_AUTOGLUON = True to enable (adds ~2h to runtime).
 - n_jobs=1 to avoid conflicts with TabPFN's internal compute.
 """
 
 # %%
-import warnings
-
-warnings.filterwarnings("ignore")
-
 import pandas as pd
 from mne.decoding import CSP
 from moabb import set_log_level
@@ -40,8 +37,10 @@ from sklearn.pipeline import make_pipeline
 from tabpfn import TabPFNClassifier
 
 from utils import (
+    RESULTS_DIR,
     AutoGluonClassifier,
     BandPowerTransformer,
+    ensure_dirs,
     plot_results,
     print_summary,
     run_benchmark,
@@ -51,10 +50,12 @@ from utils import (
 # %%
 # == Configuration =====================================================================
 set_log_level("info")
+ensure_dirs()
 RANDOM_STATE = 42
 N_JOBS = 1
 OVERWRITE = False
 N_CSP_COMPONENTS = 2
+USE_AUTOGLUON = False  # Set to True to include AutoGluon pipelines (~2h extra)
 
 # %%
 # == Dataset & paradigms ===============================================================
@@ -74,10 +75,6 @@ pipelines_standard = {
         CSP(n_components=N_CSP_COMPONENTS),
         TabPFNClassifier(),
     ),
-    "CSP+AutoGluon": make_pipeline(
-        CSP(n_components=N_CSP_COMPONENTS),
-        AutoGluonClassifier(),
-    ),
     "BandPower+LDA": make_pipeline(
         BandPowerTransformer(sfreq=250.0),
         LDA(),
@@ -85,10 +82,6 @@ pipelines_standard = {
     "BandPower+TabPFN": make_pipeline(
         BandPowerTransformer(sfreq=250.0),
         TabPFNClassifier(),
-    ),
-    "BandPower+AutoGluon": make_pipeline(
-        BandPowerTransformer(sfreq=250.0),
-        AutoGluonClassifier(),
     ),
 }
 
@@ -101,18 +94,30 @@ pipelines_filterbank = {
         FilterBank(estimator=CSP(n_components=N_CSP_COMPONENTS)),
         TabPFNClassifier(),
     ),
-    "FBCSP+AutoGluon": make_pipeline(
+}
+
+if USE_AUTOGLUON:
+    pipelines_standard["CSP+AutoGluon"] = make_pipeline(
+        CSP(n_components=N_CSP_COMPONENTS),
+        AutoGluonClassifier(),
+    )
+    pipelines_standard["BandPower+AutoGluon"] = make_pipeline(
+        BandPowerTransformer(sfreq=250.0),
+        AutoGluonClassifier(),
+    )
+    pipelines_filterbank["FBCSP+AutoGluon"] = make_pipeline(
         FilterBank(estimator=CSP(n_components=N_CSP_COMPONENTS)),
         AutoGluonClassifier(),
-    ),
-}
+    )
 
 # %%
 # == Run evaluations ===================================================================
+n_std = len(pipelines_standard)
+n_fb = len(pipelines_filterbank)
 all_results = []
 
 print("=" * 60)
-print("Running WithinSession — standard paradigm (6 pipelines)")
+print(f"Running WithinSession — standard paradigm ({n_std} pipelines)")
 print("=" * 60)
 all_results.append(
     run_benchmark(
@@ -128,7 +133,7 @@ all_results.append(
 )
 
 print("=" * 60)
-print("Running WithinSession — filterbank paradigm (3 pipelines)")
+print(f"Running WithinSession — filterbank paradigm ({n_fb} pipelines)")
 print("=" * 60)
 all_results.append(
     run_benchmark(
@@ -144,7 +149,7 @@ all_results.append(
 )
 
 print("=" * 60)
-print("Running CrossSession — standard paradigm (6 pipelines)")
+print(f"Running CrossSession — standard paradigm ({n_std} pipelines)")
 print("=" * 60)
 all_results.append(
     run_benchmark(
@@ -160,7 +165,7 @@ all_results.append(
 )
 
 print("=" * 60)
-print("Running CrossSession — filterbank paradigm (3 pipelines)")
+print(f"Running CrossSession — filterbank paradigm ({n_fb} pipelines)")
 print("=" * 60)
 all_results.append(
     run_benchmark(
@@ -180,8 +185,8 @@ results = pd.concat(all_results, ignore_index=True)
 # %%
 # == Summary & save ====================================================================
 print_summary(results)
-results.to_csv("benchmark_results.csv", index=False)
-print("\nResults saved to benchmark_results.csv")
+results.to_csv(RESULTS_DIR / "benchmark_004_results.csv", index=False)
+print(f"\nResults saved to {RESULTS_DIR / 'benchmark_004_results.csv'}")
 
 # %%
 # == Plotting ==========================================================================
@@ -196,7 +201,7 @@ PIPELINE_ORDER = [
     "BandPower+TabPFN",
     "BandPower+AutoGluon",
 ]
-plot_results(results, PIPELINE_ORDER, prefix="results")
+plot_results(results, PIPELINE_ORDER, prefix="benchmark_004")
 
 # %%
 # == SHAP explainability ===============================================================

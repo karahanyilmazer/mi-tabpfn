@@ -8,9 +8,18 @@ import joblib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from autogluon.tabular import TabularPredictor
 from scipy.signal import welch
 from sklearn.base import BaseEstimator, ClassifierMixin, TransformerMixin
+
+# == Output directories ================================================================
+RESULTS_DIR = Path("./results")
+CACHE_DIR = Path("./cache")
+
+
+def ensure_dirs():
+    """Create output directories if they don't exist."""
+    RESULTS_DIR.mkdir(exist_ok=True)
+    CACHE_DIR.mkdir(exist_ok=True)
 
 
 # == Transformers ======================================================================
@@ -79,6 +88,8 @@ class AutoGluonClassifier(ClassifierMixin, BaseEstimator):
         self._tmp_dir = None
 
     def fit(self, X, y):
+        from autogluon.tabular import TabularPredictor
+
         self._cleanup()
         self._tmp_dir = tempfile.mkdtemp(prefix="ag_mi_")
 
@@ -126,14 +137,23 @@ def run_benchmark(
     overwrite=False,
     random_state=42,
     n_jobs=1,
+    hdf5_path=None,
 ):
-    """Run a MOABB evaluation and tag results with evaluation type."""
+    """Run a MOABB evaluation and tag results with evaluation type.
+
+    Results are cached to hdf5_path. With overwrite=False, previously computed
+    pipeline/subject/session combinations are loaded from cache instead of re-run.
+    """
+    if hdf5_path is None:
+        hdf5_path = str(RESULTS_DIR)
+
     evaluation = evaluation_class(
         paradigm=paradigm,
         datasets=[dataset],
         overwrite=overwrite,
         random_state=random_state,
         n_jobs=n_jobs,
+        hdf5_path=hdf5_path,
     )
     results = evaluation.process(pipelines)
     results["evaluation"] = label
@@ -194,7 +214,7 @@ def plot_results(results, pipeline_order, colors=None, prefix="results"):
     colors : dict or None
         Pipeline name → hex color. Falls back to COLORS.
     prefix : str
-        Filename prefix for saved PNGs.
+        Filename prefix for saved PNGs (inside RESULTS_DIR).
     """
     if colors is None:
         colors = COLORS
@@ -233,7 +253,7 @@ def plot_results(results, pipeline_order, colors=None, prefix="results"):
         ax.axhline(0.5, color="gray", linestyle="--", linewidth=0.8, label="Chance")
         ax.legend(fontsize=7, loc="lower right", ncol=2)
         fig.tight_layout()
-        fig.savefig(f"{prefix}_{grp_name.lower()}_subjects.png", dpi=150)
+        fig.savefig(RESULTS_DIR / f"{prefix}_{grp_name.lower()}_subjects.png", dpi=150)
         plt.show()
 
         # --- Box plot ---
@@ -250,14 +270,11 @@ def plot_results(results, pipeline_order, colors=None, prefix="results"):
         ax.axhline(0.5, color="gray", linestyle="--", linewidth=0.8)
         plt.xticks(rotation=30, ha="right")
         fig.tight_layout()
-        fig.savefig(f"{prefix}_{grp_name.lower()}_boxplot.png", dpi=150)
+        fig.savefig(RESULTS_DIR / f"{prefix}_{grp_name.lower()}_boxplot.png", dpi=150)
         plt.show()
 
 
 # == SHAP explainability ===============================================================
-CACHE_DIR = Path("./cache")
-
-
 def _pipeline_cache_path(prefix, pipe_name, subject):
     """Return a deterministic cache path for a fitted pipeline."""
     key = f"{prefix}_{pipe_name}_s{subject}"
@@ -273,7 +290,7 @@ def shap_analysis(
 ):
     """Compute and plot SHAP values for TabPFN pipelines on one subject.
 
-    Fitted pipelines are cached to ./cache/ via joblib. Delete the cache
+    Fitted pipelines are cached to CACHE_DIR via joblib. Delete the cache
     directory to force re-fitting.
 
     Parameters
@@ -283,11 +300,11 @@ def shap_analysis(
     paradigm : moabb paradigm
         Paradigm used to extract epochs.
     pipelines : dict
-        Dict of name → sklearn Pipeline (must end with TabPFNClassifier).
+        Dict of name -> sklearn Pipeline (must end with TabPFNClassifier).
     subject : int
         Subject number to analyze.
     prefix : str
-        Filename prefix for saved PNGs.
+        Filename prefix for saved PNGs (inside RESULTS_DIR).
     """
     from sklearn.model_selection import StratifiedShuffleSplit
     from tabpfn import TabPFNClassifier as _TabPFNClassifier
@@ -360,5 +377,8 @@ def shap_analysis(
         plot_shap(shap_values)
         plt.title(f"SHAP — {pipe_name} (Subject {subject})")
         plt.tight_layout()
-        plt.savefig(f"{prefix}_{pipe_name.lower().replace('+', '_')}.png", dpi=150)
+        plt.savefig(
+            RESULTS_DIR / f"{prefix}_{pipe_name.lower().replace('+', '_')}.png",
+            dpi=150,
+        )
         plt.show()
