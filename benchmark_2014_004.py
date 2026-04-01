@@ -45,6 +45,7 @@ from utils import (
     plot_results,
     print_summary,
     run_benchmark,
+    shap_analysis,
 )
 
 # %%
@@ -196,5 +197,19 @@ PIPELINE_ORDER = [
     "BandPower+AutoGluon",
 ]
 plot_results(results, PIPELINE_ORDER, prefix="results")
+
+# %%
+# == SHAP explainability ===============================================================
+shap_pipelines = {
+    "CSP+TabPFN": make_pipeline(
+        CSP(n_components=N_CSP_COMPONENTS),
+        TabPFNClassifier(),
+    ),
+    "BandPower+TabPFN": make_pipeline(
+        BandPowerTransformer(sfreq=250.0),
+        TabPFNClassifier(),
+    ),
+}
+shap_analysis(dataset, paradigm_lr, shap_pipelines, subject=1, prefix="shap_004")
 
 # %%

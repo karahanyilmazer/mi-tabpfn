@@ -39,7 +39,7 @@ from sklearn.pipeline import make_pipeline
 from tabpfn import TabPFNClassifier
 
 from utils import (BandPowerTransformer, plot_results, print_summary,
-                   run_benchmark)
+                   run_benchmark, shap_analysis)
 
 # %%
 # == Configuration =====================================================================
@@ -175,5 +175,19 @@ PIPELINE_ORDER = [
     "BandPower+TabPFN",
 ]
 plot_results(results, PIPELINE_ORDER, prefix="results_001")
+
+# %%
+# == SHAP explainability ===============================================================
+shap_pipelines = {
+    "CSP+TabPFN": make_pipeline(
+        CSP(n_components=N_CSP_COMPONENTS),
+        TabPFNClassifier(),
+    ),
+    "BandPower+TabPFN": make_pipeline(
+        BandPowerTransformer(sfreq=250.0),
+        TabPFNClassifier(),
+    ),
+}
+shap_analysis(dataset, paradigm_lr, shap_pipelines, subject=1, prefix="shap_001")
 
 # %%

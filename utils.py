@@ -2,7 +2,9 @@
 
 import shutil
 import tempfile
+from pathlib import Path
 
+import joblib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -200,9 +202,7 @@ def plot_results(results, pipeline_order, colors=None, prefix="results"):
     for grp_name in results["evaluation"].unique():
         subset = results[results["evaluation"] == grp_name]
         per_subject = (
-            subset.groupby(["subject", "pipeline"])["score"]
-            .mean()
-            .unstack("pipeline")
+            subset.groupby(["subject", "pipeline"])["score"].mean().unstack("pipeline")
         )
         cols = [c for c in pipeline_order if c in per_subject.columns]
         per_subject = per_subject[cols]
@@ -251,4 +251,114 @@ def plot_results(results, pipeline_order, colors=None, prefix="results"):
         plt.xticks(rotation=30, ha="right")
         fig.tight_layout()
         fig.savefig(f"{prefix}_{grp_name.lower()}_boxplot.png", dpi=150)
+        plt.show()
+
+
+# == SHAP explainability ===============================================================
+CACHE_DIR = Path("./cache")
+
+
+def _pipeline_cache_path(prefix, pipe_name, subject):
+    """Return a deterministic cache path for a fitted pipeline."""
+    key = f"{prefix}_{pipe_name}_s{subject}"
+    return CACHE_DIR / f"{key}.joblib"
+
+
+def shap_analysis(
+    dataset,
+    paradigm,
+    pipelines,
+    subject=1,
+    prefix="shap",
+):
+    """Compute and plot SHAP values for TabPFN pipelines on one subject.
+
+    Fitted pipelines are cached to ./cache/ via joblib. Delete the cache
+    directory to force re-fitting.
+
+    Parameters
+    ----------
+    dataset : moabb dataset
+        MOABB dataset instance.
+    paradigm : moabb paradigm
+        Paradigm used to extract epochs.
+    pipelines : dict
+        Dict of name → sklearn Pipeline (must end with TabPFNClassifier).
+    subject : int
+        Subject number to analyze.
+    prefix : str
+        Filename prefix for saved PNGs.
+    """
+    from sklearn.model_selection import StratifiedShuffleSplit
+    from tabpfn import TabPFNClassifier as _TabPFNClassifier
+    from tabpfn_extensions.interpretability.shap import get_shap_values, plot_shap
+
+    CACHE_DIR.mkdir(exist_ok=True)
+
+    X, y, meta = paradigm.get_data(dataset=dataset, subjects=[subject])
+
+    # Use first session only
+    first_session = meta["session"].iloc[0]
+    mask = meta["session"] == first_session
+    X, y = X[mask], y[mask]
+
+    # Train/test split
+    sss = StratifiedShuffleSplit(n_splits=1, test_size=0.3, random_state=42)
+    train_idx, test_idx = next(sss.split(X, y))
+    X_train, X_test = X[train_idx], X[test_idx]
+    y_train, y_test = y[train_idx], y[test_idx]
+
+    for pipe_name, pipeline in pipelines.items():
+        print(f"\n--- SHAP: {pipe_name} (subject {subject}) ---")
+
+        # Load from cache or fit
+        cache_path = _pipeline_cache_path(prefix, pipe_name, subject)
+        if cache_path.exists():
+            print(f"  Loading cached pipeline from {cache_path}")
+            pipeline = joblib.load(cache_path)
+        else:
+            pipeline.fit(X_train, y_train)
+            joblib.dump(pipeline, cache_path)
+            print(f"  Pipeline cached to {cache_path}")
+
+        # Extract the feature extractor (all steps except last) and classifier
+        feature_steps = pipeline[:-1]
+        classifier = pipeline[-1]
+
+        if not isinstance(classifier, _TabPFNClassifier):
+            print(f"  Skipping {pipe_name}: last step is not TabPFNClassifier")
+            continue
+
+        # Transform to features
+        X_test_feat = feature_steps.transform(X_test)
+
+        # Build feature names
+        n_features = X_test_feat.shape[1]
+        feature_names = [f"f{i}" for i in range(n_features)]
+
+        # Try to build meaningful names from the pipeline
+        first_step = pipeline[0]
+        step_name = type(first_step).__name__
+        if step_name == "CSP":
+            feature_names = [f"CSP_{i}" for i in range(n_features)]
+        elif step_name == "BandPowerTransformer":
+            bands = first_step.bands
+            ch_names = [f"ch{c}" for c in range(n_features // len(bands))]
+            feature_names = [
+                f"{ch}_{fmin}-{fmax}Hz" for ch in ch_names for fmin, fmax in bands
+            ]
+
+        # Compute SHAP
+        shap_values = get_shap_values(
+            estimator=classifier,
+            test_x=X_test_feat,
+            attribute_names=feature_names,
+        )
+
+        # Plot
+        print(f"  SHAP values shape: {shap_values.shape}")
+        plot_shap(shap_values)
+        plt.title(f"SHAP — {pipe_name} (Subject {subject})")
+        plt.tight_layout()
+        plt.savefig(f"{prefix}_{pipe_name.lower().replace('+', '_')}.png", dpi=150)
         plt.show()
