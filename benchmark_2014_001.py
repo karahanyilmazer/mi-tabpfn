@@ -1,0 +1,179 @@
+# %%
+"""
+Motor Imagery Benchmark — BNCI2014_001
+======================================
+
+Dataset: BNCI2014_001 (9 subjects, 2 sessions, 22 EEG channels)
+Task:    Binary classification — left hand vs right hand motor imagery
+
+Pipeline matrix (feature extraction x classifier):
+
+  Features / Classifier    LDA    TabPFN    AutoGluon
+  CSP     (8 features)      y       y          n
+  FBCSP  (48 features)      y       y          n
+  BandPower (66 features)   y       y          n
+
+This benchmark tests whether more EEG channels (22 vs 3) gives TabPFN enough
+features to outperform LDA. With 22 channels:
+- CSP extracts 8 spatial filter components (vs 2 on BNCI2014_004)
+- BandPower produces 22 channels x 3 bands = 66 features (vs 9)
+- FBCSP produces 6 bands x 8 CSP components = 48 features (vs 12)
+
+AutoGluon is excluded to keep runtime manageable.
+"""
+
+# %%
+import warnings
+
+warnings.filterwarnings("ignore")
+
+import pandas as pd
+from mne.decoding import CSP
+from moabb import set_log_level
+from moabb.datasets import BNCI2014_001
+from moabb.evaluations import CrossSessionEvaluation, WithinSessionEvaluation
+from moabb.paradigms import FilterBankLeftRightImagery, LeftRightImagery
+from moabb.pipelines.utils import FilterBank
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis as LDA
+from sklearn.pipeline import make_pipeline
+from tabpfn import TabPFNClassifier
+
+from utils import (BandPowerTransformer, plot_results, print_summary,
+                   run_benchmark)
+
+# %%
+# == Configuration =====================================================================
+set_log_level("info")
+RANDOM_STATE = 42
+N_JOBS = 1
+OVERWRITE = False
+N_CSP_COMPONENTS = 8
+
+# %%
+# == Dataset & paradigms ===============================================================
+dataset = BNCI2014_001()
+
+paradigm_lr = LeftRightImagery(fmin=8, fmax=30)
+paradigm_fb = FilterBankLeftRightImagery()
+
+# %%
+# == Pipelines ========================================================================
+pipelines_standard = {
+    "CSP+LDA": make_pipeline(
+        CSP(n_components=N_CSP_COMPONENTS),
+        LDA(),
+    ),
+    "CSP+TabPFN": make_pipeline(
+        CSP(n_components=N_CSP_COMPONENTS),
+        TabPFNClassifier(),
+    ),
+    "BandPower+LDA": make_pipeline(
+        BandPowerTransformer(sfreq=250.0),
+        LDA(),
+    ),
+    "BandPower+TabPFN": make_pipeline(
+        BandPowerTransformer(sfreq=250.0),
+        TabPFNClassifier(),
+    ),
+}
+
+pipelines_filterbank = {
+    "FBCSP+LDA": make_pipeline(
+        FilterBank(estimator=CSP(n_components=N_CSP_COMPONENTS)),
+        LDA(),
+    ),
+    "FBCSP+TabPFN": make_pipeline(
+        FilterBank(estimator=CSP(n_components=N_CSP_COMPONENTS)),
+        TabPFNClassifier(),
+    ),
+}
+
+# %%
+# == Run evaluations ===================================================================
+all_results = []
+
+print("=" * 60)
+print("Running WithinSession — standard paradigm (4 pipelines)")
+print("=" * 60)
+all_results.append(
+    run_benchmark(
+        WithinSessionEvaluation,
+        paradigm_lr,
+        dataset,
+        pipelines_standard,
+        "WithinSession",
+        overwrite=OVERWRITE,
+        random_state=RANDOM_STATE,
+        n_jobs=N_JOBS,
+    )
+)
+
+print("=" * 60)
+print("Running WithinSession — filterbank paradigm (2 pipelines)")
+print("=" * 60)
+all_results.append(
+    run_benchmark(
+        WithinSessionEvaluation,
+        paradigm_fb,
+        dataset,
+        pipelines_filterbank,
+        "WithinSession",
+        overwrite=OVERWRITE,
+        random_state=RANDOM_STATE,
+        n_jobs=N_JOBS,
+    )
+)
+
+print("=" * 60)
+print("Running CrossSession — standard paradigm (4 pipelines)")
+print("=" * 60)
+all_results.append(
+    run_benchmark(
+        CrossSessionEvaluation,
+        paradigm_lr,
+        dataset,
+        pipelines_standard,
+        "CrossSession",
+        overwrite=OVERWRITE,
+        random_state=RANDOM_STATE,
+        n_jobs=N_JOBS,
+    )
+)
+
+print("=" * 60)
+print("Running CrossSession — filterbank paradigm (2 pipelines)")
+print("=" * 60)
+all_results.append(
+    run_benchmark(
+        CrossSessionEvaluation,
+        paradigm_fb,
+        dataset,
+        pipelines_filterbank,
+        "CrossSession",
+        overwrite=OVERWRITE,
+        random_state=RANDOM_STATE,
+        n_jobs=N_JOBS,
+    )
+)
+
+results = pd.concat(all_results, ignore_index=True)
+
+# %%
+# == Summary & save ====================================================================
+print_summary(results)
+results.to_csv("benchmark_001_results.csv", index=False)
+print("\nResults saved to benchmark_001_results.csv")
+
+# %%
+# == Plotting ==========================================================================
+PIPELINE_ORDER = [
+    "CSP+LDA",
+    "CSP+TabPFN",
+    "FBCSP+LDA",
+    "FBCSP+TabPFN",
+    "BandPower+LDA",
+    "BandPower+TabPFN",
+]
+plot_results(results, PIPELINE_ORDER, prefix="results_001")
+
+# %%
